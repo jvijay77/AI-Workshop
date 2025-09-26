@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IoT Device Monitoring — CSV Import + Smart Assistant</title>
+  <!-- TailwindCSS (CDN) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .lift{transition:transform .2s,box-shadow .2s}
+    .lift:hover{transform:translateY(-2px);box-shadow:0 10px 18px rgba(0,0,0,.08)}
+    .scroll-slim::-webkit-scrollbar{width:8px}
+    .scroll-slim::-webkit-scrollbar-thumb{background:rgba(0,0,0,.2);border-radius:9999px}
+    @keyframes pulse-soft{0%,100%{opacity:1}50%{opacity:.55}}
+    .pulse-soft{animation:pulse-soft 1.3s ease-in-out infinite}
+    .toast-enter{animation:toast-in .25s ease}
+    @keyframes toast-in{from{transform:translateY(-6px);opacity:0}to{transform:translateY(0);opacity:1}}
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+  <div class="min-h-screen flex flex-col">
+    <!-- Header -->
+    <header class="bg-white border-b sticky top-0 z-40">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div class="flex items-center gap-3">
+          <div class="h-10 w-10 rounded-xl bg-indigo-600 text-white font-bold flex items-center justify-center">IoT</div>
+          <div>
+            <h1 class="text-xl sm:text-2xl font-semibold">Device Monitoring Dashboard</h1>
+            <p class="text-sm text-slate-500">Auto-refresh telemetry, CSV import, and Smart Assistant alerts</p>
+          </div>
+        </div>
+        <!-- Toolbar -->
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="flex items-center gap-2">
+            <label for="refreshSel" class="text-sm text-slate-600">Auto-refresh</label>
+            <select id="refreshSel" class="px-3 py-2 rounded-lg border bg-white text-sm">
+              <option value="off">Off</option>
+              <option value="5000">Every 5s</option>
+              <option value="10000" selected>Every 10s</option>
+              <option value="30000">Every 30s</option>
+              <option value="60000">Every 60s</option>
+            </select>
+          </div>
+          <button id="btnTick" class="px-3 py-2 rounded-lg bg-slate-800 text-white text-sm hover:bg-slate-700">Manual Refresh</button>
+          <div class="flex items-center gap-2">
+            <label class="text-sm text-slate-600" for="assistantToggle">Smart Assistant</label>
+            <input id="assistantToggle" type="checkbox" class="h-5 w-5" checked>
+          </div>
+          <div class="flex items-center gap-2">
+            <select id="newType" class="px-3 py-2 rounded-lg border bg-white text-sm">
+              <option value="random">Random type</option>
+              <option value="temperature">Temperature Sensor</option>
+              <option value="motion">Motion Detector</option>
+              <option value="light">Smart Light</option>
+              <option value="gateway">Gateway</option>
+            </select>
+            <button id="btnAdd" class="px-3 py-2 rounded-lg bg-indigo-600 text-white text-sm hover:bg-indigo-500">Add Device</button>
+            <button id="btnAdd5" class="px-3 py-2 rounded-lg bg-indigo-100 text-indigo-700 text-sm hover:bg-indigo-200">Add 5</button>
+          </div>
+        </div>
+      </div>
+      <!-- Import banner / toast area -->
+      <div id="toast" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8"></div>
+    </header>
+
+    <!-- Main -->
+    <main class="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <section class="lg:col-span-2 min-w-0">
+        <!-- Summary -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          <div class="bg-white border rounded-2xl p-4 lift">
+            <div class="text-sm text-slate-500">Total Devices</div>
+            <div id="statTotal" class="text-2xl font-semibold">0</div>
+          </div>
+          <div class="bg-white border rounded-2xl p-4 lift">
+            <div class="text-sm text-slate-500">Online</div>
+            <div id="statOnline" class="text-2xl font-semibold text-emerald-600">0</div>
+          </div>
+          <div class="bg-white border rounded-2xl p-4 lift">
+            <div class="text-sm text-slate-500">Offline</div>
+            <div id="statOffline" class="text-2xl font-semibold text-rose-600">0</div>
+          </div>
+          <div class="bg-white border rounded-2xl p-4 lift">
+            <div class="text-sm text-slate-500">Alerts (24h)</div>
+            <div id="statAlerts" class="text-2xl font-semibold text-amber-600">0</div>
+          </div>
+        </div>
+
+        <!-- Device Grid Controls -->
+        <div class="flex flex-wrap items-center gap-2 mb-3">
+          <input id="csvFile" type="file" accept=".csv" class="hidden">
+          <button id="btnUpload" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-slate-50">Upload CSV</button>
+          <button id="btnReset" class="px-3 py-2 rounded-lg border bg-white text-sm hover:bg-slate-50">Reset Data</button>
+        </div>
+
+        <!-- Device Grid -->
+        <div id="grid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+      </section>
+
+      <!-- Alerts Panel -->
+      <aside class="lg:col-span-1">
+        <div class="bg-white border rounded-2xl p-4 h-[580px] flex flex-col">
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="text-lg font-semibold flex items-center gap-2">
+              <span class="inline-flex h-2.5 w-2.5 rounded-full bg-amber-500"></span>
+              Alerts
+            </h2>
+            <div class="flex items-center gap-2">
+              <button id="btnClearAlerts" class="px-3 py-1.5 rounded-lg border text-sm hover:bg-slate-50">Clear</button>
+            </div>
+          </div>
+          <div id="alerts" class="flex-1 overflow-auto scroll-slim space-y-2 pr-1"></div>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="text-center text-xs text-slate-500 py-6">© <span id="year"></span> IoT Practice · Single-file demo · All parsing happens in-browser</footer>
+  </div>
+
+  <script>
+    // -------------------------------- Utils --------------------------------
+    const now = () => Date.now();
+    const fmt = (t) => new Date(t).toLocaleString();
+    const ri = (a,b)=>Math.floor(Math.random()*(b-a+1))+a;
+    const rf = (a,b,dp=1)=>parseFloat((Math.random()*(b-a)+a).toFixed(dp));
+    const pick = (arr)=>arr[Math.floor(Math.random()*arr.length)];
+
+    // Case-insensitive header index lookup
+    function headerMap(headers){
+      const map={};
+      headers.forEach((h,i)=>{ map[h.trim().toLowerCase()] = i; });
+      return map;
+    }
+
+    function parseNumber(v){ if(v===undefined||v===null||v==='') return NaN; const n=Number(v); return Number.isFinite(n)? n : NaN; }
+
+    function parseDateFlexible(s){
+      if(!s) return NaN;
+      // Try native Date first
+      let ms = Date.parse(s);
+      if(!Number.isNaN(ms)) return ms;
+      // Try replacing space with T (YYYY-MM-DD HH:MM -> YYYY-MM-DDTHH:MM)
+      ms = Date.parse(String(s).replace(' ', 'T'));
+      return Number.isNaN(ms)? NaN : ms;
+    }
+
+    // Minimal CSV parser that supports quoted fields and commas inside quotes
+    function parseCSV(text){
+      const rows=[]; let cur=''; let row=[]; let inQuotes=false; for(let i=0;i<text.length;i++){
+        const ch=text[i]; const next=text[i+1];
+        if(ch==='"'){
+          if(inQuotes && next==='"'){ cur+='"'; i++; }
+          else { inQuotes=!inQuotes; }
+        } else if(ch===',' && !inQuotes){ row.push(cur); cur=''; }
+        else if((ch==='\n' || ch==='\r') && !inQuotes){ if(cur!=='' || row.length>0){ row.push(cur); rows.push(row); row=[]; cur=''; } }
+        else { cur+=ch; }
+      }
+      if(cur!=='' || row.length>0) { row.push(cur); rows.push(row); }
+      // Trim BOM from first cell if present
+      if(rows.length && rows[0].length){ rows[0][0] = rows[0][0].replace(/^\uFEFF/, ''); }
+      // Drop any empty rows
+      return rows.filter(r=> r.some(c=>String(c).trim()!=='') );
+    }
+
+    // -------------------------------- Types --------------------------------
+    const TYPES = {
+      temperature: {
+        label:'Temperature Sensor', key:'temperature', unit:'°C',
+        seed:()=>({temperature:rf(18,32,1)}),
+        tick:(s)=>{ s.temperature += rf(-0.6,0.8,1); }
+      },
+      motion: {
+        label:'Motion Detector', key:'motion', unit:'events/min',
+        seed:()=>({motion:ri(0,4)}), // count per minute in this model
+        tick:(s)=>{ s.motion = Math.max(0, s.motion + ri(-1,2)); }
+      },
+      light: {
+        label:'Smart Light', key:'lux', unit:'lx',
+        seed:()=>({lux:ri(50,900), brightness:ri(10,100), powerW: rf(3,10,1)}),
+        tick:(s)=>{ s.lux=Math.max(0,s.lux+ri(-40,60)); s.brightness=Math.max(0,Math.min(100,s.brightness+ri(-5,6))); s.powerW=Math.max(0, rf(2,12,1)); }
+      },
+      gateway: {
+        label:'Gateway', key:'messages', unit:'msgs/min',
+        seed:()=>({messages:ri(5,50)}),
+        tick:(s)=>{ s.messages = Math.max(0, s.messages + ri(-5,5)); }
+      }
+    };
+
+    // CSV string values -> internal type keys
+    function mapCsvType(csvType){
+      const t=String(csvType||'').trim().toLowerCase();
+      if(t==='temperature_sensor') return 'temperature';
+      if(t==='motion_detector') return 'motion';
+      if(t==='smart_light') return 'light';
+      if(t==='gateway') return 'gateway';
+      return null;
+    }
+
+    function mapCsvStatus(csvStatus){
+      const s=String(csvStatus||'').trim().toLowerCase();
+      if(s==='online' || s==='offline') return s;
+      return null;
+    }
+
+    // ------------------------------- State ---------------------------------
+    const state = {
+      devices: [],
+      seedSnapshot: [],
+      nextId: 1,
+      alerts: [], // {id, ts, deviceId, severity, title, details}
+      timer: null,
+      assistant: true,
+      thresholds: {
+        lowBattery: 20,
+        missedHeartbeatMs: 90*1000, // 90s default if device doesn't specify
+        staleTelemetryMs: 10*60*1000, // 10 minutes
+        tempHi: 35,
+        tempLo: 10,
+        rapidTempDelta: 3,
+        afterHoursStart: 0,
+        afterHoursEnd: 6
+      }
+    };
+
+    // ----------------------------- Device Model ----------------------------
+    function createDevice(type='random'){
+      const key = type==='random' ? pick(Object.keys(TYPES)) : type;
+      const def = TYPES[key];
+      const id = 'D-' + String(state.nextId++).padStart(4,'0');
+      return {
+        id,
+        name: `${def.label} ${id}`,
+        type: key,
+        online: Math.random() > 0.08,
+        desiredPower: true,
+        battery: ri(40,100),
+        lastSeen: now(), // heartbeat/telemetry time
+        lastUpdated: now(),
+        reboots: 0,
+        uptimeHrs: ri(1,72),
+        expectedHeartbeatSec: 30,
+        firmware: 'v1.0.0',
+        location: '',
+        group: '',
+        sensor: def.seed(),
+      };
+    }
+
+    // Build device from CSV row
+    function deviceFromCsv(row, map, rowNum){
+      const errors=[];
+      function get(name){ const idx = map[name]; return idx===undefined? '' : row[idx]; }
+      // Required fields
+      const name = String(get('device_name')).trim(); if(!name) errors.push('device_name missing');
+      const typeKey = mapCsvType(get('type')); if(!typeKey) errors.push('type invalid');
+      const status = mapCsvStatus(get('status')); if(!status) errors.push('status invalid');
+      const batteryStr = get('battery'); const battery = parseNumber(batteryStr); if(!Number.isFinite(battery) || battery<0 || battery>100) errors.push('battery invalid (0–100)');
+      const lastSeenStr = get('last_seen'); const lastSeenMs = parseDateFlexible(lastSeenStr); if(Number.isNaN(lastSeenMs)) errors.push('last_seen invalid');
+      const firmware = String(get('firmware')||'').trim(); if(!firmware) errors.push('firmware missing');
+      const hbSec = parseNumber(get('expected_heartbeat_sec')); if(!Number.isFinite(hbSec)) errors.push('expected_heartbeat_sec invalid');
+
+      if(errors.length) return { ok:false, errors };
+
+      // Optional fields
+      const temperatureC = parseNumber(get('temperature_c')); // may be NaN
+      const motionPerMin = parseNumber(get('motion_events_min'));
+      const lux = parseNumber(get('lux'));
+      const powerW = parseNumber(get('power_w'));
+      const messagesMin = parseNumber(get('messages_min'));
+      const location = String(get('location')||'').trim();
+      const group = String(get('group')||'').trim();
+
+      const id = 'U-' + String(state.nextId++).padStart(4,'0');
+      const dev = {
+        id,
+        name,
+        type: typeKey,
+        online: status==='online',
+        desiredPower: status==='online',
+        battery: Math.round(battery),
+        lastSeen: lastSeenMs,
+        lastUpdated: now(),
+        reboots: 0,
+        uptimeHrs: ri(1,12),
+        expectedHeartbeatSec: Math.max(1, Math.round(hbSec)),
+        firmware,
+        location,
+        group,
+        sensor: {}
+      };
+
+      // Seed sensor fields according to type and optional columns
+      if(typeKey==='temperature'){
+        dev.sensor.temperature = Number.isFinite(temperatureC)? temperatureC : rf(18,32,1);
+      } else if(typeKey==='motion'){
+        dev.sensor.motion = Number.isFinite(motionPerMin)? motionPerMin : ri(0,4);
+      } else if(typeKey==='light'){
+        dev.sensor.lux = Number.isFinite(lux)? Math.max(0, lux) : ri(50,900);
+        dev.brightness = ri(10,100);
+        dev.sensor.powerW = Number.isFinite(powerW)? Math.max(0, powerW) : rf(3,10,1);
+      } else if(typeKey==='gateway'){
+        dev.sensor.messages = Number.isFinite(messagesMin)? Math.max(0, messagesMin) : ri(5,50);
+      }
+
+      // Generic traffic rate if present
+      if(Number.isFinite(messagesMin)) dev.sensor.messages = Math.max(0, messagesMin);
+
+      return { ok:true, device: dev };
+    }
+
+    // ------------------------------- Rendering -----------------------------
+    function render(){ renderStats(); renderGrid(); renderAlerts(); }
+
+    function renderStats(){
+      const total = state.devices.length;
+      const online = state.devices.filter(d=>d.online).length;
+      const offline = total - online;
+      const last24 = state.alerts.filter(a=> now()-a.ts <= 24*3600*1000).length;
+      document.getElementById('statTotal').textContent = total;
+      document.getElementById('statOnline').textContent = online;
+      document.getElementById('statOffline').textContent = offline;
+      document.getElementById('statAlerts').textContent = last24;
+    }
+
+    function deviceBadge(d){
+      const cls = d.online ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700';
+      const txt = d.online ? 'Online' : 'Offline';
+      return `<span class="px-2 py-0.5 rounded-full text-xs font-medium ${cls}">${txt}</span>`;
+    }
+
+    function batteryBar(p){
+      const col = p>50? 'bg-emerald-500' : p>20? 'bg-amber-500' : 'bg-rose-500 pulse-soft';
+      return `<div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden"><div class="h-2 ${col}" style="width:${p}%"></div></div>`;
+    }
+
+    function metaLine(d){
+      const parts=[];
+      if(d.firmware) parts.push(`FW ${d.firmware}`);
+      if(d.location) parts.push(d.location);
+      if(d.group) parts.push(d.group);
+      if(d.expectedHeartbeatSec) parts.push(`${d.expectedHeartbeatSec}s HB`);
+      return parts.join(' · ');
+    }
+
+    function sensorLine(d){
+      const def = TYPES[d.type]; const key = def.key; const unit = def.unit; let v = d.sensor[key];
+      if(d.type==='motion') return `<div class="text-sm"><span class="text-slate-500">Events/min:</span> <span class="font-medium">${Number.isFinite(v)? v:0}</span></div>`;
+      if(d.type==='light'){
+        const lux = Number.isFinite(d.sensor.lux)? d.sensor.lux: 0;
+        const pwr = Number.isFinite(d.sensor.powerW)? d.sensor.powerW: undefined;
+        return `<div class="text-sm"><span class="text-slate-500">Illuminance:</span> <span class="font-medium">${lux} lx</span>${pwr!==undefined? ` · <span class='text-slate-500'>Power:</span> <span class='font-medium'>${pwr} W</span>`:''}</div>`;
+      }
+      if(d.type==='gateway') return `<div class="text-sm"><span class="text-slate-500">Traffic:</span> <span class="font-medium">${Number.isFinite(v)? v:0} msgs/min</span></div>`;
+      // temperature default
+      if(typeof v==='number') return `<div class="text-sm"><span class="text-slate-500">${def.label}:</span> <span class="font-medium">${v}${unit}</span></div>`;
+      return `<div class="text-sm text-slate-500">No sensor data</div>`;
+    }
+
+    function renderGrid(){
+      const grid = document.getElementById('grid');
+      grid.innerHTML = '';
+      state.devices.forEach(d=>{
+        const card = document.createElement('div');
+        card.className = 'bg-white border rounded-2xl p-4 lift flex flex-col gap-3';
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <h3 class="font-semibold">${d.name}</h3>
+                ${deviceBadge(d)}
+              </div>
+              <div class="text-xs text-slate-500">${d.id} · ${TYPES[d.type].label}</div>
+              <div class="text-[11px] text-slate-400">${metaLine(d)}</div>
+            </div>
+            <div class="flex items-center gap-2">
+              <label class="text-xs text-slate-500">Power</label>
+              <input type="checkbox" class="h-5 w-5" data-action="power" data-id="${d.id}" ${d.desiredPower?'checked':''}>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div class="space-y-1">
+              ${sensorLine(d)}
+              <div class="text-sm"><span class="text-slate-500">Battery:</span> <span class="font-medium">${d.battery}%</span></div>
+              <div class="text-sm"><span class="text-slate-500">Uptime:</span> <span class="font-medium">${d.uptimeHrs.toFixed(1)}h</span></div>
+            </div>
+            <div class="space-y-1">
+              ${batteryBar(d.battery)}
+              <div class="text-xs text-slate-500">Last seen: ${fmt(d.lastSeen)}</div>
+              <div class="text-xs text-slate-500">Reboots: ${d.reboots}</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 pt-1">
+            <button class="px-3 py-1.5 rounded-lg text-sm border hover:bg-slate-50" data-action="reboot" data-id="${d.id}">Reboot</button>
+            <button class="px-3 py-1.5 rounded-lg text-sm border hover:bg-slate-50" data-action="ping" data-id="${d.id}">Ping</button>
+          </div>`;
+        grid.appendChild(card);
+      });
+
+      // bind events
+      grid.querySelectorAll('[data-action="power"]').forEach(el=>{
+        el.addEventListener('change', e=>{
+          const id = e.target.getAttribute('data-id');
+          const d = state.devices.find(x=>x.id===id);
+          d.desiredPower = e.target.checked;
+          if(!d.desiredPower){
+            d.online = false;
+            addAlert(id,'info','Power command','Smart Assistant: device powered off by user; status set offline.');
+          } else {
+            addAlert(id,'info','Power command','Smart Assistant: device power-on requested; boot sequence started.');
+            setTimeout(()=>{ d.online = true; d.uptimeHrs = 0; d.lastSeen = now(); render(); }, ri(400,1200));
+          }
+          d.lastUpdated = now();
+          render();
+        });
+      });
+
+      grid.querySelectorAll('[data-action="reboot"]').forEach(btn=>btn.addEventListener('click',()=>{
+        const id = btn.getAttribute('data-id');
+        const d = state.devices.find(x=>x.id===id);
+        d.reboots++; d.online=false; d.lastSeen=now();
+        addAlert(id,'warning','Reboot initiated','Smart Assistant: reboot requested; expect short downtime.');
+        render();
+        setTimeout(()=>{ d.online=true; d.uptimeHrs=0; d.lastSeen=now(); addAlert(id,'success','Reboot complete','Smart Assistant: device heartbeat restored after reboot.'); render(); }, ri(800,1800));
+      }));
+
+      grid.querySelectorAll('[data-action="ping"]').forEach(btn=>btn.addEventListener('click',()=>{
+        const id = btn.getAttribute('data-id');
+        const d = state.devices.find(x=>x.id===id);
+        const ok = d.online && Math.random()>0.05;
+        if(ok){ addAlert(id,'success','Ping OK',`Smart Assistant: round-trip ${ri(18,120)}ms within expected latency.`); d.lastSeen=now(); }
+        else { addAlert(id,'error','Ping failed','Smart Assistant: no response; likely connectivity issue.'); }
+        render();
+      }));
+    }
+
+    // ------------------------------ Alerts ---------------------------------
+    function addAlert(deviceId, severity, title, details){
+      state.alerts.push({ id: crypto.randomUUID(), ts: now(), deviceId, severity, title, details });
+      if(state.alerts.length>800) state.alerts.shift();
+      renderAlerts(); renderStats();
+    }
+
+    function renderAlerts(){
+      const list = document.getElementById('alerts');
+      list.innerHTML = '';
+      const items = [...state.alerts].sort((a,b)=>b.ts-a.ts).slice(0,200);
+      items.forEach(a=>{
+        const color = a.severity==='error'?'bg-rose-50 border-rose-200': a.severity==='warning'?'bg-amber-50 border-amber-200': a.severity==='success'?'bg-emerald-50 border-emerald-200':'bg-slate-50 border-slate-200';
+        const dot = a.severity==='error'?'bg-rose-500': a.severity==='warning'?'bg-amber-500': a.severity==='success'?'bg-emerald-500':'bg-slate-400';
+        const row = document.createElement('div');
+        row.className = `border rounded-xl px-3 py-2 ${color}`;
+        row.innerHTML = `<div class='flex items-start gap-2'>
+          <span class='h-2.5 w-2.5 rounded-full ${dot} mt-1'></span>
+          <div class='min-w-0'>
+            <div class='text-sm font-medium truncate'>${a.title}</div>
+            <div class='text-xs text-slate-600 mt-0.5'>${a.details}</div>
+            <div class='text-[11px] text-slate-400 mt-1'>${fmt(a.ts)} · ${a.deviceId}</div>
+          </div>
+        </div>`;
+        list.appendChild(row);
+      });
+    }
+
+    // ------------------------- Smart Assistant (Heuristics) -----------------
+    function runSmartAssistant(prev){
+      if(!state.assistant) return;
+      const t = state.thresholds;
+      state.devices.forEach(d=>{
+        const p = prev.find(x=>x.id===d.id) || d;
+
+        // Per-device heartbeat threshold: 3x expected heartbeat or global default, whichever is larger
+        const hbMs = (d.expectedHeartbeatSec? d.expectedHeartbeatSec*1000*3 : t.missedHeartbeatMs);
+        const missedMs = Math.max(hbMs, t.missedHeartbeatMs);
+
+        // 1) Low Battery
+        if(d.battery <= t.lowBattery){
+          addAlert(d.id,'warning','Battery low',`Smart Assistant: battery at ${d.battery}%, below ${t.lowBattery}% threshold.`);
+        }
+
+        // 2) Device Offline Duration
+        if(!d.online){
+          const offlineMs = now() - d.lastSeen; // last successful heartbeat
+          if(offlineMs >= missedMs){
+            const secs = Math.round(offlineMs/1000);
+            addAlert(d.id,'error','Device offline',`Smart Assistant: offline for ${secs}s, exceeds threshold (${Math.round(missedMs/1000)}s).`);
+          }
+        }
+
+        // 3) Missed Heartbeat (marked online but silent)
+        if(d.online && (now() - d.lastSeen) >= missedMs){
+          const secs = Math.round((now()-d.lastSeen)/1000);
+          addAlert(d.id,'warning','Missed heartbeat',`Smart Assistant: no telemetry for ${secs}s while online; expected ≤ ${Math.round(missedMs/1000)}s.`);
+        }
+
+        // 4) Stale Telemetry Window
+        if(now() - d.lastUpdated >= t.staleTelemetryMs){
+          addAlert(d.id,'warning','Stale telemetry',`Smart Assistant: last UI update ${fmt(d.lastUpdated)} (> ${(t.staleTelemetryMs/60000)}m).`);
+        }
+
+        // 5) Abnormal Sensor Readings
+        if(d.type==='temperature'){
+          const cur = d.sensor.temperature;
+          if(cur > t.tempHi){ addAlert(d.id,'warning','High temperature',`Smart Assistant: ${cur}°C above ${t.tempHi}°C threshold; potential HVAC/enclosure issue.`); }
+          if(cur < t.tempLo){ addAlert(d.id,'warning','Low temperature',`Smart Assistant: ${cur}°C below ${t.tempLo}°C threshold.`); }
+          if(Math.abs(cur - (p.sensor.temperature ?? cur)) >= t.rapidTempDelta){ addAlert(d.id,'warning','Rapid thermal change',`Smart Assistant: ΔT ≥ ${t.rapidTempDelta}°C since last sample.`); }
+        }
+        if(d.type==='light'){
+          if((d.sensor.lux ?? 0) > 900 && (d.brightness ?? 0) > 90){ addAlert(d.id,'info','Over-illumination',`Smart Assistant: brightness ${d.brightness}% with ${d.sensor.lux}lx ambient; reduce to save energy.`); }
+          if(d.reboots >= 3 && d.uptimeHrs < 2){ addAlert(d.id,'warning','Frequent power cycles',`Smart Assistant: ${d.reboots} reboots with <2h uptime; possible unstable firmware or power supply.`); }
+        }
+        if(d.type==='gateway'){
+          // Low message rate while online may indicate upstream problems
+          if(d.online && Number.isFinite(d.sensor.messages) && d.sensor.messages < 1){
+            addAlert(d.id,'warning','Low traffic',`Smart Assistant: gateway traffic ${d.sensor.messages} msgs/min; below expected floor.`);
+          }
+        }
+      });
+    }
+
+    // --------------------------------- Tick ---------------------------------
+    function snapshot(){ return state.devices.map(d=>JSON.parse(JSON.stringify(d))); }
+    function tick(){
+      const prev = snapshot();
+      // evolve all devices
+      state.devices.forEach(d=>{
+        const skipHeartbeat = Math.random()<0.08; // occasionally skip telemetry
+        if(d.online){
+          if(!skipHeartbeat){
+            // evolve sensor by type
+            if(TYPES[d.type]) TYPES[d.type].tick(d.sensor);
+            d.lastSeen = now();
+          }
+          if(Math.random()<0.6) d.battery = Math.max(0, d.battery-1);
+          d.uptimeHrs += rf(0.05,0.2,2);
+          if(Math.random()<0.03) d.online = false; // transient drop
+        } else {
+          if(d.desiredPower && Math.random()<0.25) d.online = true; // recover
+        }
+        if(d.battery===0) d.online = false;
+        d.lastUpdated = now();
+      });
+
+      runSmartAssistant(prev);
+      render();
+    }
+
+    // ------------------------------ Controls --------------------------------
+    function setRefresh(v){ if(state.timer){ clearInterval(state.timer); state.timer = null; } if(v==='off') return; state.timer = setInterval(tick, Number(v)); }
+
+    function seed(n=6, type='random'){ for(let i=0;i<n;i++) state.devices.push(createDevice(type)); }
+
+    function showToast(message, subtype='info', errors){
+      const wrap = document.getElementById('toast');
+      wrap.innerHTML = '';
+      const color = subtype==='success'? 'bg-emerald-50 border-emerald-200 text-emerald-800' : subtype==='error'? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-amber-50 border-amber-200 text-amber-900';
+      const box = document.createElement('div');
+      box.className = `toast-enter border ${color} rounded-xl px-4 py-3 my-3`;
+      box.innerHTML = `
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0">
+            <div class="text-sm font-medium">${message}</div>
+            ${errors && errors.length? `<details class="mt-1">
+              <summary class="text-xs underline cursor-pointer">View errors (${errors.length})</summary>
+              <ul class="mt-1 text-xs list-disc pl-5 space-y-0.5">${errors.map(e=>`<li>Row ${e.row}: ${e.reasons.join('; ')}</li>`).join('')}</ul>
+            </details>` : ''}
+          </div>
+          <button class="text-xs underline" id="toastClose">Dismiss</button>
+        </div>`;
+      wrap.appendChild(box);
+      document.getElementById('toastClose').addEventListener('click', ()=> wrap.innerHTML='');
+    }
+
+    function importCsvText(text){
+      const rows = parseCSV(text);
+      if(rows.length===0){ showToast('No rows found in CSV.', 'error'); return; }
+      const headers = rows[0].map(h=>String(h||'').trim());
+      const map = headerMap(headers);
+
+      const required = ['device_name','type','status','battery','last_seen','firmware','expected_heartbeat_sec'];
+      const missingReq = required.filter(k=> !(k in map));
+      if(missingReq.length){ showToast(`Missing required header(s): ${missingReq.join(', ')}`, 'error'); return; }
+
+      let imported=0; const errs=[]; const validDevices=[];
+      for(let i=1;i<rows.length;i++){
+        const row = rows[i]; if(!row || row.length===0) continue;
+        const result = deviceFromCsv(row, map, i+1);
+        if(!result.ok){ errs.push({ row: i+1, reasons: result.errors }); continue; }
+        validDevices.push(result.device); imported++;
+      }
+
+      if(imported===0){ showToast('Imported 0 devices, skipped all rows as invalid. Existing data unchanged.', 'error', errs); return; }
+      // Merge into state
+      state.devices = state.devices.concat(validDevices);
+      render();
+      runSmartAssistant([]); // run once to flag any immediate anomalies
+      showToast(`Imported ${imported} devices, skipped ${errs.length} invalid row(s).`, 'success', errs);
+    }
+
+    // ------------------------------ Bootstrap -------------------------------
+    function resetToSeed(){ state.devices = JSON.parse(JSON.stringify(state.seedSnapshot)); state.nextId = state.devices.length+1; state.alerts=[]; render(); }
+
+    function init(){
+      document.getElementById('year').textContent = new Date().getFullYear();
+      seed(6);
+      // Keep a copy for reset
+      state.seedSnapshot = JSON.parse(JSON.stringify(state.devices));
+      render();
+      setRefresh('10000');
+
+      // UI events
+      document.getElementById('refreshSel').addEventListener('change', e=> setRefresh(e.target.value));
+      document.getElementById('btnTick').addEventListener('click', tick);
+      document.getElementById('assistantToggle').addEventListener('change', e=>{ state.assistant = e.target.checked; addAlert('SYSTEM','info','Smart Assistant',`Heuristics ${state.assistant? 'enabled':'disabled'}.`); });
+      document.getElementById('btnAdd').addEventListener('click', ()=>{ const t=document.getElementById('newType').value; state.devices.push(createDevice(t)); render(); });
+      document.getElementById('btnAdd5').addEventListener('click', ()=>{ const t=document.getElementById('newType').value; seed(5,t); render(); });
+      document.getElementById('btnClearAlerts').addEventListener('click', ()=>{ state.alerts = []; renderAlerts(); renderStats(); });
+
+      // CSV upload
+      const fileInput = document.getElementById('csvFile');
+      document.getElementById('btnUpload').addEventListener('click', ()=> fileInput.click());
+      fileInput.addEventListener('change', (e)=>{
+        const file = e.target.files && e.target.files[0];
+        if(!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev)=> importCsvText(String(ev.target.result||''));
+        reader.onerror = ()=> showToast('Failed to read the CSV file.', 'error');
+        reader.readAsText(file);
+        // reset value so selecting the same file again still triggers change
+        e.target.value = '';
+      });
+
+      // Reset data
+      document.getElementById('btnReset').addEventListener('click', resetToSeed);
+    }
+
+    init();
+  </script>
+</body>
+</html>
